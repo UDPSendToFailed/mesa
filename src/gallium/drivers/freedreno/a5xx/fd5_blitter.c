@@ -365,15 +365,17 @@ emit_blit(struct fd_ringbuffer *ring, const struct pipe_blit_info *info)
    spitch = fd_resource_pitch(src, info->src.level);
    dpitch = fd_resource_pitch(dst, info->dst.level);
 
-   /* if dtile, then dswap ignored by hw, and likewise if stile then sswap
-    * ignored by hw.. but in this case we have already rejected the blit
-    * if src and dst formats differ, so juse use WZYX for both src and
-    * dst swap mode (so we don't change component order)
+   /* Hardware ignores COLOR_SWAP for tiled surfaces (TILE5_3 / UBWC) and
+    * stores color channels in canonical WZYX (R,G,B,A) order.  Keep the
+    * format swap on any linear side so tiled <-> linear blits preserve
+    * component order.
     */
-   if (stile || dtile) {
+   if (stile || dtile)
       assert(ok_format_pair(info->src.format, info->dst.format));
-      sswap = dswap = WZYX;
-   }
+   if (stile)
+      sswap = WZYX;
+   if (dtile)
+      dswap = WZYX;
 
    sx1 = sbox->x;
    sy1 = sbox->y;

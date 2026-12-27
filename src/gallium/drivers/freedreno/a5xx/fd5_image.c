@@ -132,8 +132,9 @@ emit_image_tex(struct fd_ringbuffer *ring, unsigned slot, struct fd5_image *img,
    OUT_RING(ring, CP_LOAD_STATE4_2_EXT_SRC_ADDR_HI(0));
 
    OUT_RING(ring, A5XX_TEX_CONST_0_FMT(img->fmt) |
-                     fd5_tex_swiz(img->pfmt, PIPE_SWIZZLE_X, PIPE_SWIZZLE_Y,
-                                  PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W) |
+                     fd5_tex_swiz(img->pfmt, false, PIPE_SWIZZLE_X,
+                                  PIPE_SWIZZLE_Y, PIPE_SWIZZLE_Z,
+                                  PIPE_SWIZZLE_W) |
                      COND(img->srgb, A5XX_TEX_CONST_0_SRGB));
    OUT_RING(ring, A5XX_TEX_CONST_1_WIDTH(img->width) |
                      A5XX_TEX_CONST_1_HEIGHT(img->height));

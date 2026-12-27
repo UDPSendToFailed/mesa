@@ -418,10 +418,16 @@ tex_swiz(unsigned swiz)
 }
 
 uint32_t
-fd5_tex_swiz(enum pipe_format format, unsigned swizzle_r, unsigned swizzle_g,
-             unsigned swizzle_b, unsigned swizzle_a)
+fd5_tex_swiz(enum pipe_format format, bool tiled, unsigned swizzle_r,
+             unsigned swizzle_g, unsigned swizzle_b, unsigned swizzle_a)
 {
    const struct util_format_description *desc = util_format_description(format);
+   unsigned char fswiz[4] = {
+      desc->swizzle[0],
+      desc->swizzle[1],
+      desc->swizzle[2],
+      desc->swizzle[3],
+   };
    unsigned char swiz[4] = {
       swizzle_r,
       swizzle_g,
@@ -429,7 +435,20 @@ fd5_tex_swiz(enum pipe_format format, unsigned swizzle_r, unsigned swizzle_g,
       swizzle_a,
    }, rswiz[4];
 
-   util_format_compose_swizzles(desc->swizzle, swiz, rswiz);
+   /* Tiled (TILE5_3 / UBWC) color surfaces store channels in canonical WZYX
+    * (R,G,B,A) order regardless of the linear format's byte order, matching
+    * fd6_pipe2swap() and dpu1 mdp_format.c.  Keep X24S8_UINT and alpha-less
+    * channel masking intact.
+    */
+   if (tiled && format != PIPE_FORMAT_X24S8_UINT &&
+       fd5_pipe2swap(format) != WZYX) {
+      fswiz[0] = PIPE_SWIZZLE_X;
+      fswiz[1] = PIPE_SWIZZLE_Y;
+      fswiz[2] = PIPE_SWIZZLE_Z;
+      fswiz[3] = util_format_has_alpha(format) ? PIPE_SWIZZLE_W : PIPE_SWIZZLE_1;
+   }
+
+   util_format_compose_swizzles(fswiz, swiz, rswiz);
 
    return A5XX_TEX_CONST_0_SWIZ_X(tex_swiz(rswiz[0])) |
           A5XX_TEX_CONST_0_SWIZ_Y(tex_swiz(rswiz[1])) |

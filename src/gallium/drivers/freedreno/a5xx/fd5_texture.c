@@ -114,7 +114,7 @@ fd5_sampler_view_create(struct pipe_context *pctx, struct pipe_resource *prsc,
    struct fd5_pipe_sampler_view *so = CALLOC_STRUCT(fd5_pipe_sampler_view);
    struct fd_resource *rsc = fd_resource(prsc);
    enum pipe_format format = cso->format;
-   unsigned lvl, layers = 0;
+   unsigned layers = 0;
 
    if (!so)
       return NULL;
@@ -130,9 +130,16 @@ fd5_sampler_view_create(struct pipe_context *pctx, struct pipe_resource *prsc,
    so->base.reference.count = 1;
    so->base.context = pctx;
 
+   unsigned lvl = 0;
+   bool tiled = false;
+   if (cso->target != PIPE_BUFFER) {
+      lvl = fd_sampler_first_level(cso);
+      tiled = fd_resource_tile_mode(&rsc->b.b, lvl) != TILE5_LINEAR;
+   }
+
    so->texconst0 = A5XX_TEX_CONST_0_FMT(fd5_pipe2tex(format)) |
                    A5XX_TEX_CONST_0_SAMPLES(fd_msaa_samples(prsc->nr_samples)) |
-                   fd5_tex_swiz(format, cso->swizzle_r, cso->swizzle_g,
+                   fd5_tex_swiz(format, tiled, cso->swizzle_r, cso->swizzle_g,
                                 cso->swizzle_b, cso->swizzle_a);
 
    /* NOTE: since we sample z24s8 using 8888_UINT format, the swizzle
