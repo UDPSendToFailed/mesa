@@ -487,6 +487,12 @@ fd5_emit_tile_init(struct fd_batch *batch) assert_dt
 
    fd5_set_render_mode(batch->ctx, ring, GMEM);
 
+   /* Reset RB_RENDER_CNTL / GRAS_SC_CNTL after binning (and before tile[0]
+    * mem2gmem), so FLAG_MRTS matches the current framebuffer rather than
+    * staying cleared from the binning pass or stale from a prior batch.
+    */
+   fd5_emit_render_cntl_ring(ctx, ring, pfb, false, false);
+
    if (!batch->nondraw)
       emit_common_init(batch);
 

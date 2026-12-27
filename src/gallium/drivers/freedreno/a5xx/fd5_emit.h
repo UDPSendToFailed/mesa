@@ -151,11 +151,10 @@ fd5_hbb(const struct fd_screen *screen)
 }
 
 static inline void
-fd5_emit_render_cntl(struct fd_context *ctx, bool blit, bool binning) assert_dt
+fd5_emit_render_cntl_ring(struct fd_context *ctx, struct fd_ringbuffer *ring,
+                          const struct pipe_framebuffer_state *pfb,
+                          bool blit, bool binning) assert_dt
 {
-   struct fd_ringbuffer *ring =
-      binning ? ctx->batch->binning : ctx->batch->draw;
-
    /* TODO eventually this partially depends on the pfb state, ie.
     * which of the cbuf(s)/zsbuf has an UBWC flag buffer.. that part
     * we could probably cache and just regenerate if framebuffer
@@ -166,7 +165,6 @@ fd5_emit_render_cntl(struct fd_context *ctx, bool blit, bool binning) assert_dt
     */
    uint32_t flag_mrts = 0;
    if (!binning) {
-      struct pipe_framebuffer_state *pfb = &ctx->framebuffer;
       for (unsigned i = 0; i < pfb->nr_cbufs; i++) {
          if (pfb->cbufs[i].texture &&
              fd_resource_ubwc_enabled(fd_resource(pfb->cbufs[i].texture),
@@ -189,6 +187,14 @@ fd5_emit_render_cntl(struct fd_context *ctx, bool blit, bool binning) assert_dt
    OUT_RING(ring, 0x00000008 | /* GRAS_SC_CNTL */
                      COND(binning, A5XX_GRAS_SC_CNTL_BINNING_PASS) |
                      COND(samples_passed, A5XX_GRAS_SC_CNTL_SAMPLES_PASSED));
+}
+
+static inline void
+fd5_emit_render_cntl(struct fd_context *ctx, bool blit, bool binning) assert_dt
+{
+   struct fd_ringbuffer *ring =
+      binning ? ctx->batch->binning : ctx->batch->draw;
+   fd5_emit_render_cntl_ring(ctx, ring, &ctx->framebuffer, blit, binning);
 }
 
 static inline void
