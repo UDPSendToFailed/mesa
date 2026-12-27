@@ -1029,8 +1029,10 @@ fd5_emit_restore(struct fd_batch *batch, struct fd_ringbuffer *ring)
    OUT_RING(ring, 0x00000000); /* UNKNOWN_E292 */
    OUT_RING(ring, 0x00000000); /* UNKNOWN_E293 */
 
+   uint32_t hbb = fd5_hbb(ctx->screen);
+
    OUT_PKT4(ring, REG_A5XX_RB_MODE_CNTL, 1);
-   OUT_RING(ring, 0x00000044); /* RB_MODE_CNTL */
+   OUT_RING(ring, 0x00000040 | (hbb << 1)); /* RB_MODE_CNTL */
 
    OUT_PKT4(ring, REG_A5XX_RB_DBG_ECO_CNTL, 1);
    OUT_RING(ring, 0x00100000 |
@@ -1057,7 +1059,7 @@ fd5_emit_restore(struct fd_batch *batch, struct fd_ringbuffer *ring)
    }
 
    OUT_PKT4(ring, REG_A5XX_TPL1_MODE_CNTL, 1);
-   OUT_RING(ring, 0x00000544); /* TPL1_MODE_CNTL */
+   OUT_RING(ring, 0x00000444 | (hbb << 7)); /* TPL1_MODE_CNTL */
 
    OUT_PKT4(ring, REG_A5XX_HLSQ_TIMEOUT_THRESHOLD_0, 2);
    OUT_RING(ring, 0x00000080); /* HLSQ_TIMEOUT_THRESHOLD_0 */

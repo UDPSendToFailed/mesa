@@ -140,6 +140,15 @@ fd5_emit_blit(struct fd_batch *batch, struct fd_ringbuffer *ring)
    emit_marker5(ring, 7);
 }
 
+static inline uint32_t
+fd5_hbb(const struct fd_screen *screen)
+{
+   uint32_t hbb = screen->info->highest_bank_bit;
+   if (hbb >= 13)
+      return (hbb - 13) & 0x3;
+   return 2; /* historical a530/a540 default (highest_bank_bit = 15) */
+}
+
 static inline void
 fd5_emit_render_cntl(struct fd_context *ctx, bool blit, bool binning) assert_dt
 {
