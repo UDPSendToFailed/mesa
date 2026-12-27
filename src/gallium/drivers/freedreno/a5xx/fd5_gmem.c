@@ -513,7 +513,8 @@ emit_mem2gmem_surf(struct fd_batch *batch, uint32_t base,
       OUT_PKT4(ring, REG_A5XX_RB_MRT_BUF_INFO(0), 5);
       OUT_RING(ring,
                A5XX_RB_MRT_BUF_INFO_COLOR_FORMAT(format) |
-                  A5XX_RB_MRT_BUF_INFO_COLOR_TILE_MODE(rsc->layout.tile_mode) |
+                  A5XX_RB_MRT_BUF_INFO_COLOR_TILE_MODE(
+                     fd_resource_tile_mode(psurf->texture, psurf->level)) |
                   A5XX_RB_MRT_BUF_INFO_COLOR_SWAP(WZYX));
       OUT_RING(ring, A5XX_RB_MRT_PITCH(fd_resource_pitch(rsc, psurf->level)));
       OUT_RING(ring, A5XX_RB_MRT_ARRAY_PITCH(fd_resource_layer_stride(rsc, psurf->level)));
