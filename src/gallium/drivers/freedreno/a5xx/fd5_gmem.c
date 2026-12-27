@@ -12,6 +12,7 @@
 #include "util/u_memory.h"
 #include "util/u_string.h"
 
+#include "freedreno_autotune.h"
 #include "freedreno_draw.h"
 #include "freedreno_resource.h"
 #include "freedreno_state.h"
@@ -374,6 +375,55 @@ emit_binning_pass(struct fd_batch *batch) assert_dt
    OUT_RING(ring, 0x0);
 }
 
+static void
+emit_common_init(struct fd_batch *batch) assert_dt
+{
+   struct fd_autotune *at = &batch->ctx->autotune;
+   struct fd_batch_result *result = batch->autotune_result;
+   struct fd_ringbuffer *ring = batch->gmem;
+
+   if (!result)
+      return;
+
+   OUT_PKT4(ring, REG_A5XX_RB_SAMPLE_COUNT_CONTROL, 1);
+   OUT_RING(ring, A5XX_RB_SAMPLE_COUNT_CONTROL_COPY);
+
+   OUT_PKT4(ring, REG_A5XX_RB_SAMPLE_COUNT_ADDR, 2);
+   OUT_RELOC(ring, results_ptr(at, result[result->idx].samples_start), 0, 0);
+
+   fd5_event_write(batch, ring, ZPASS_DONE, false);
+   fd_reset_wfi(batch);
+}
+
+static void
+emit_common_fini(struct fd_batch *batch) assert_dt
+{
+   struct fd_autotune *at = &batch->ctx->autotune;
+   struct fd_batch_result *result = batch->autotune_result;
+   struct fd_ringbuffer *ring = batch->gmem;
+
+   if (!result)
+      return;
+
+   OUT_PKT7(ring, CP_WAIT_MEM_WRITES, 0);
+
+   OUT_PKT4(ring, REG_A5XX_RB_SAMPLE_COUNT_CONTROL, 1);
+   OUT_RING(ring, A5XX_RB_SAMPLE_COUNT_CONTROL_COPY);
+
+   OUT_PKT4(ring, REG_A5XX_RB_SAMPLE_COUNT_ADDR, 2);
+   OUT_RELOC(ring, results_ptr(at, result[result->idx].samples_end), 0, 0);
+
+   fd5_event_write(batch, ring, ZPASS_DONE, false);
+   fd_reset_wfi(batch);
+
+   OUT_PKT7(ring, CP_WAIT_MEM_WRITES, 0);
+
+   OUT_PKT7(ring, CP_EVENT_WRITE, 4);
+   OUT_RING(ring, CP_EVENT_WRITE_0_EVENT(CACHE_FLUSH_TS));
+   OUT_RELOC(ring, results_ptr(at, fence), 0, 0);
+   OUT_RING(ring, result->fence);
+}
+
 /* before first tile */
 static void
 fd5_emit_tile_init(struct fd_batch *batch) assert_dt
@@ -429,6 +479,9 @@ fd5_emit_tile_init(struct fd_batch *batch) assert_dt
    }
 
    fd5_set_render_mode(batch->ctx, ring, GMEM);
+
+   if (!batch->nondraw)
+      emit_common_init(batch);
 
    /* XXX If we're in gmem mode but not doing HW binning, then after the first
     * tile we should disable stream output (fd6_gmem.c doesn't do that either).
@@ -696,6 +749,9 @@ fd5_emit_tile_fini(struct fd_batch *batch) assert_dt
 
    fd5_emit_lrz_flush(batch, ring);
 
+   if (!batch->nondraw)
+      emit_common_fini(batch);
+
    fd5_cache_flush(batch, ring);
    fd5_set_render_mode(batch->ctx, ring, BYPASS);
 }
@@ -765,6 +821,8 @@ fd5_emit_sysmem_prep(struct fd_batch *batch) assert_dt
    emit_zs(ring, &pfb->zsbuf, NULL);
    emit_mrt(ring, pfb->nr_cbufs, pfb->cbufs, NULL);
    emit_msaa(ring, pfb->samples);
+
+   emit_common_init(batch);
 }
 
 static void
@@ -776,6 +834,9 @@ fd5_emit_sysmem_fini(struct fd_batch *batch)
    OUT_RING(ring, 0x0);
 
    fd5_emit_lrz_flush(batch, ring);
+
+   if (!batch->nondraw)
+      emit_common_fini(batch);
 
    fd5_event_write(batch, ring, PC_CCU_FLUSH_COLOR_TS, true);
    fd5_event_write(batch, ring, PC_CCU_FLUSH_DEPTH_TS, true);
