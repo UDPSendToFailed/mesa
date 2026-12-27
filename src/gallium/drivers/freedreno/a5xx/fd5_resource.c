@@ -6,8 +6,37 @@
  *    Rob Clark <robclark@freedesktop.org>
  */
 
+#include "drm-uapi/drm_fourcc.h"
+
 #include "fd5_resource.h"
 #include "fd5_blitter.h"
+
+bool
+fd5_ok_ubwc_format(enum pipe_format fmt)
+{
+   switch (fmt) {
+   case PIPE_FORMAT_R8G8B8A8_UNORM:
+   case PIPE_FORMAT_R8G8B8X8_UNORM:
+   case PIPE_FORMAT_B8G8R8A8_UNORM:
+   case PIPE_FORMAT_B8G8R8X8_UNORM:
+   case PIPE_FORMAT_R8G8B8A8_SRGB:
+   case PIPE_FORMAT_R8G8B8X8_SRGB:
+   case PIPE_FORMAT_B8G8R8A8_SRGB:
+   case PIPE_FORMAT_B8G8R8X8_SRGB:
+      return true;
+   default:
+      return false;
+   }
+}
+
+static bool
+can_ubwc(const struct pipe_resource *prsc)
+{
+   return prsc->target == PIPE_TEXTURE_2D && prsc->last_level == 0 &&
+          prsc->array_size == 1 && prsc->nr_samples <= 1 &&
+          prsc->width0 >= FDL_LINEAR_FALLBACK_THRESHOLD &&
+          fd5_ok_ubwc_format(prsc->format);
+}
 
 static void
 setup_lrz(struct fd_resource *rsc)
@@ -29,14 +58,57 @@ fd5_layout_resource(struct fd_resource *rsc, enum fd_layout_type type)
    if (FD_DBG(LRZ) && has_depth(prsc->format) && !is_z32(prsc->format))
       setup_lrz(rsc);
 
-   if (type >= FD_LAYOUT_TILED)
+   if (type == FD_LAYOUT_UBWC && can_ubwc(prsc)) {
       tile_mode = fd5_tile_mode(prsc);
-   if (type == FD_LAYOUT_UBWC)
-      ubwc = true;
+      if (tile_mode)
+         ubwc = true;
+   } else if (type >= FD_LAYOUT_TILED && FD_DBG(TTILE)) {
+      tile_mode = fd5_tile_mode(prsc);
+   }
 
    struct fdl_image_params params = fd_image_params(prsc, ubwc, tile_mode, 0);
 
    fdl5_layout_image(&rsc->layout, &params);
 
    return rsc->layout.size;
+}
+
+bool
+fd5_layout_resource_for_handle(struct fd_resource *rsc,
+                               struct winsys_handle *handle)
+{
+   struct pipe_resource *prsc = &rsc->b.b;
+
+   switch (handle->modifier) {
+   case DRM_FORMAT_MOD_QCOM_COMPRESSED: {
+      if (!can_ubwc(prsc))
+         return false;
+      unsigned tile_mode = fd5_tile_mode(prsc);
+      if (!tile_mode)
+         return false;
+      struct fdl_image_params params = fd_image_params(prsc, true, tile_mode, 0);
+      fdl5_layout_image(&rsc->layout, &params);
+      if (!rsc->layout.ubwc || rsc->layout.pitch0 != handle->stride ||
+          handle->offset != 0 ||
+          fd_bo_size(rsc->bo) < rsc->layout.size)
+         return false;
+      return true;
+   }
+   default:
+      return fd_layout_resource_for_handle(rsc, handle);
+   }
+}
+
+bool
+fd5_is_format_supported(struct pipe_screen *pscreen,
+                        enum pipe_format fmt, uint64_t modifier)
+{
+   switch (modifier) {
+   case DRM_FORMAT_MOD_LINEAR:
+      return true;
+   case DRM_FORMAT_MOD_QCOM_COMPRESSED:
+      return !FD_DBG(NOUBWC) && fd5_ok_ubwc_format(fmt);
+   default:
+      return false;
+   }
 }

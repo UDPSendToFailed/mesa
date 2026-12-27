@@ -10,6 +10,7 @@
 #include "freedreno_resource.h"
 
 #include "fd5_blitter.h"
+#include "fd5_context.h"
 #include "fd5_emit.h"
 #include "fd5_format.h"
 
@@ -387,6 +388,9 @@ emit_blit(struct fd_ringbuffer *ring, const struct pipe_blit_info *info)
    uint32_t sarray_pitch = fd_resource_layer_stride(src, info->src.level);
    uint32_t darray_pitch = fd_resource_layer_stride(dst, info->dst.level);
 
+   bool subwc = fd_resource_ubwc_enabled(src, info->src.level);
+   bool dubwc = fd_resource_ubwc_enabled(dst, info->dst.level);
+
    for (unsigned i = 0; i < info->dst.box.depth; i++) {
       unsigned soff = fd_resource_offset(src, info->src.level, sbox->z + i);
       unsigned doff = fd_resource_offset(dst, info->dst.level, dbox->z + i);
@@ -403,7 +407,8 @@ emit_blit(struct fd_ringbuffer *ring, const struct pipe_blit_info *info)
       OUT_PKT4(ring, REG_A5XX_RB_2D_SRC_INFO, 9);
       OUT_RING(ring, A5XX_RB_2D_SRC_INFO_COLOR_FORMAT(sfmt) |
                         A5XX_RB_2D_SRC_INFO_TILE_MODE(stile) |
-                        A5XX_RB_2D_SRC_INFO_COLOR_SWAP(sswap));
+                        A5XX_RB_2D_SRC_INFO_COLOR_SWAP(sswap) |
+                        COND(subwc, A5XX_RB_2D_SRC_INFO_FLAGS));
       OUT_RELOC(ring, src->bo, soff, 0, 0); /* RB_2D_SRC_LO/HI */
       OUT_RING(ring, A5XX_RB_2D_SRC_SIZE_PITCH(spitch) |
                         A5XX_RB_2D_SRC_SIZE_ARRAY_PITCH(sarray_pitch));
@@ -416,7 +421,21 @@ emit_blit(struct fd_ringbuffer *ring, const struct pipe_blit_info *info)
       OUT_PKT4(ring, REG_A5XX_GRAS_2D_SRC_INFO, 1);
       OUT_RING(ring, A5XX_GRAS_2D_SRC_INFO_COLOR_FORMAT(sfmt) |
                         A5XX_GRAS_2D_SRC_INFO_TILE_MODE(stile) |
-                        A5XX_GRAS_2D_SRC_INFO_COLOR_SWAP(sswap));
+                        A5XX_GRAS_2D_SRC_INFO_COLOR_SWAP(sswap) |
+                        COND(subwc, A5XX_GRAS_2D_SRC_INFO_FLAGS));
+
+      OUT_PKT4(ring, REG_A5XX_RB_2D_SRC_FLAGS, 3);
+      if (subwc) {
+         unsigned s_ubwc_off =
+            fd_resource_ubwc_offset(src, info->src.level, sbox->z + i);
+         OUT_RELOC(ring, src->bo, s_ubwc_off, 0, 0);
+         OUT_RING(ring, A5XX_RB_2D_SRC_FLAGS_PITCH(
+                           fdl_ubwc_pitch(&src->layout, info->src.level)));
+      } else {
+         OUT_RING(ring, 0x00000000);
+         OUT_RING(ring, 0x00000000);
+         OUT_RING(ring, 0x00000000);
+      }
 
       /*
        * Emit destination:
@@ -424,7 +443,8 @@ emit_blit(struct fd_ringbuffer *ring, const struct pipe_blit_info *info)
       OUT_PKT4(ring, REG_A5XX_RB_2D_DST_INFO, 9);
       OUT_RING(ring, A5XX_RB_2D_DST_INFO_COLOR_FORMAT(dfmt) |
                         A5XX_RB_2D_DST_INFO_TILE_MODE(dtile) |
-                        A5XX_RB_2D_DST_INFO_COLOR_SWAP(dswap));
+                        A5XX_RB_2D_DST_INFO_COLOR_SWAP(dswap) |
+                        COND(dubwc, A5XX_RB_2D_DST_INFO_FLAGS));
       OUT_RELOC(ring, dst->bo, doff, 0, 0); /* RB_2D_DST_LO/HI */
       OUT_RING(ring, A5XX_RB_2D_DST_SIZE_PITCH(dpitch) |
                         A5XX_RB_2D_DST_SIZE_ARRAY_PITCH(darray_pitch));
@@ -437,7 +457,21 @@ emit_blit(struct fd_ringbuffer *ring, const struct pipe_blit_info *info)
       OUT_PKT4(ring, REG_A5XX_GRAS_2D_DST_INFO, 1);
       OUT_RING(ring, A5XX_GRAS_2D_DST_INFO_COLOR_FORMAT(dfmt) |
                         A5XX_GRAS_2D_DST_INFO_TILE_MODE(dtile) |
-                        A5XX_GRAS_2D_DST_INFO_COLOR_SWAP(dswap));
+                        A5XX_GRAS_2D_DST_INFO_COLOR_SWAP(dswap) |
+                        COND(dubwc, A5XX_GRAS_2D_DST_INFO_FLAGS));
+
+      OUT_PKT4(ring, REG_A5XX_RB_2D_DST_FLAGS, 3);
+      if (dubwc) {
+         unsigned d_ubwc_off =
+            fd_resource_ubwc_offset(dst, info->dst.level, dbox->z + i);
+         OUT_RELOC(ring, dst->bo, d_ubwc_off, 0, 0);
+         OUT_RING(ring, A5XX_RB_2D_DST_FLAGS_PITCH(
+                           fdl_ubwc_pitch(&dst->layout, info->dst.level)));
+      } else {
+         OUT_RING(ring, 0x00000000);
+         OUT_RING(ring, 0x00000000);
+         OUT_RING(ring, 0x00000000);
+      }
 
       /*
        * Blit command:
@@ -523,6 +557,83 @@ fd5_blitter_blit(struct fd_context *ctx,
    fd_context_dirty(ctx, FD_DIRTY_QUERY);
 
    return true;
+}
+
+void
+fd5_clear_ubwc(struct fd_batch *batch, struct fd_resource *rsc) assert_dt
+{
+   struct fd_context *ctx = batch->ctx;
+   struct fd_bo *zero_bo = fd5_context(ctx)->zero_bo;
+   struct fd_ringbuffer *ring = fd_batch_get_prologue(batch);
+   unsigned size = rsc->layout.slices[0].offset;
+   unsigned offset = 0;
+   const unsigned chunk = 0x1000;
+
+   assert((size % chunk) == 0);
+
+   emit_setup(ctx->screen, ring);
+
+   while (size > 0) {
+      OUT_PKT7(ring, CP_SET_RENDER_MODE, 1);
+      OUT_RING(ring, CP_SET_RENDER_MODE_0_MODE(BLIT2D));
+
+      OUT_PKT4(ring, REG_A5XX_RB_2D_SRC_INFO, 9);
+      OUT_RING(ring, A5XX_RB_2D_SRC_INFO_COLOR_FORMAT(RB5_R8_UNORM) |
+                        A5XX_RB_2D_SRC_INFO_TILE_MODE(TILE5_LINEAR) |
+                        A5XX_RB_2D_SRC_INFO_COLOR_SWAP(WZYX));
+      OUT_RELOC(ring, zero_bo, 0, 0, 0);
+      OUT_RING(ring, A5XX_RB_2D_SRC_SIZE_PITCH(chunk) |
+                        A5XX_RB_2D_SRC_SIZE_ARRAY_PITCH(128));
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+
+      OUT_PKT4(ring, REG_A5XX_GRAS_2D_SRC_INFO, 1);
+      OUT_RING(ring, A5XX_GRAS_2D_SRC_INFO_COLOR_FORMAT(RB5_R8_UNORM) |
+                        A5XX_GRAS_2D_SRC_INFO_COLOR_SWAP(WZYX));
+
+      OUT_PKT4(ring, REG_A5XX_RB_2D_SRC_FLAGS, 6);
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+
+      OUT_PKT4(ring, REG_A5XX_RB_2D_DST_INFO, 9);
+      OUT_RING(ring, A5XX_RB_2D_DST_INFO_COLOR_FORMAT(RB5_R8_UNORM) |
+                        A5XX_RB_2D_DST_INFO_TILE_MODE(TILE5_LINEAR) |
+                        A5XX_RB_2D_DST_INFO_COLOR_SWAP(WZYX));
+      OUT_RELOC(ring, rsc->bo, offset, 0, 0);
+      OUT_RING(ring, A5XX_RB_2D_DST_SIZE_PITCH(chunk) |
+                        A5XX_RB_2D_DST_SIZE_ARRAY_PITCH(128));
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+      OUT_RING(ring, 0x00000000);
+
+      OUT_PKT4(ring, REG_A5XX_GRAS_2D_DST_INFO, 1);
+      OUT_RING(ring, A5XX_GRAS_2D_DST_INFO_COLOR_FORMAT(RB5_R8_UNORM) |
+                        A5XX_GRAS_2D_DST_INFO_COLOR_SWAP(WZYX));
+
+      OUT_PKT7(ring, CP_BLIT, 5);
+      OUT_RING(ring, CP_BLIT_0_OP(BLIT_OP_COPY));
+      OUT_RING(ring, CP_BLIT_1_SRC_X1(0) | CP_BLIT_1_SRC_Y1(0));
+      OUT_RING(ring, CP_BLIT_2_SRC_X2(chunk - 1) | CP_BLIT_2_SRC_Y2(0));
+      OUT_RING(ring, CP_BLIT_3_DST_X1(0) | CP_BLIT_3_DST_Y1(0));
+      OUT_RING(ring, CP_BLIT_4_DST_X2(chunk - 1) | CP_BLIT_4_DST_Y2(0));
+
+      OUT_PKT7(ring, CP_SET_RENDER_MODE, 1);
+      OUT_RING(ring, CP_SET_RENDER_MODE_0_MODE(END2D));
+
+      OUT_WFI5(ring);
+
+      offset += chunk;
+      size -= chunk;
+   }
 }
 
 unsigned

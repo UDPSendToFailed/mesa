@@ -174,7 +174,10 @@ fd5_sampler_view_create(struct pipe_context *pctx, struct pipe_resource *prsc,
                       A5XX_TEX_CONST_1_HEIGHT(u_minify(prsc->height0, lvl));
       so->texconst2 = A5XX_TEX_CONST_2_PITCHALIGN(rsc->layout.pitchalign - 6) |
                       A5XX_TEX_CONST_2_PITCH(fd_resource_pitch(rsc, lvl));
-      so->offset = fd_resource_offset(rsc, lvl, cso->u.tex.first_layer);
+      if (fd_resource_ubwc_enabled(rsc, lvl))
+         so->offset = fd_resource_ubwc_offset(rsc, lvl, cso->u.tex.first_layer);
+      else
+         so->offset = fd_resource_offset(rsc, lvl, cso->u.tex.first_layer);
    }
 
    so->texconst2 |= A5XX_TEX_CONST_2_TYPE(fd5_tex_type(cso->target));
@@ -184,6 +187,8 @@ fd5_sampler_view_create(struct pipe_context *pctx, struct pipe_resource *prsc,
    case PIPE_TEXTURE_1D:
    case PIPE_TEXTURE_2D:
       so->texconst3 = A5XX_TEX_CONST_3_ARRAY_PITCH(rsc->layout.layer_size);
+      if (cso->target == PIPE_TEXTURE_2D && fd_resource_ubwc_enabled(rsc, lvl))
+         so->texconst3 |= A5XX_TEX_CONST_3_FLAG | A5XX_TEX_CONST_3_TILE_ALL;
       so->texconst5 = A5XX_TEX_CONST_5_DEPTH(1);
       break;
    case PIPE_TEXTURE_1D_ARRAY:

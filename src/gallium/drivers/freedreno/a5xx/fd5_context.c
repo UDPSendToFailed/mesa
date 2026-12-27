@@ -33,6 +33,7 @@ fd5_context_destroy(struct pipe_context *pctx) in_dt
 
    fd_bo_del(fd5_ctx->vsc_size_mem);
    fd_bo_del(fd5_ctx->blit_mem);
+   fd_bo_del(fd5_ctx->zero_bo);
 
    fd_context_cleanup_common_vbos(&fd5_ctx->base);
 
@@ -76,6 +77,7 @@ fd5_context_create(struct pipe_screen *pscreen, void *priv,
 
    if (!FD_DBG(NOBLIT))
       fd5_ctx->base.blit = fd5_blitter_blit;
+   fd5_ctx->base.clear_ubwc = fd5_clear_ubwc;
 
    pctx = fd_context_init(&fd5_ctx->base, pscreen, priv, flags);
    if (!pctx)
@@ -88,6 +90,10 @@ fd5_context_create(struct pipe_screen *pscreen, void *priv,
 
    fd5_ctx->blit_mem =
       fd_bo_new(screen->dev, 0x1000, 0, "blit");
+
+   fd5_ctx->zero_bo =
+      fd_bo_new(screen->dev, 0x1000, 0, "ubwc_zero");
+   memset(fd_bo_map(fd5_ctx->zero_bo), 0, 0x1000);
 
    fd_context_setup_common_vbos(&fd5_ctx->base);
 

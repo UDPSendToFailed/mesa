@@ -1312,7 +1312,15 @@ get_best_layout(struct fd_screen *screen,
       return FD_LAYOUT_LINEAR;
    }
 
-   bool ubwc_ok = is_a6xx(screen) && !screen->info->props.is_a702;
+   bool ubwc_ok = (is_a6xx(screen) && !screen->info->props.is_a702) ||
+                  (is_a5xx(screen) && tmpl->target == PIPE_TEXTURE_2D &&
+                   tmpl->last_level == 0 && tmpl->array_size == 1 &&
+                   tmpl->nr_samples <= 1 && tmpl->width0 >= FDL_LINEAR_FALLBACK_THRESHOLD &&
+                   util_format_get_blocksize(tmpl->format) == 4 &&
+                   !util_format_is_depth_or_stencil(tmpl->format) &&
+                   (!screen->is_format_supported ||
+                    screen->is_format_supported(
+                       &screen->base, tmpl->format, DRM_FORMAT_MOD_QCOM_COMPRESSED)));
    if (FD_DBG(NOUBWC))
       ubwc_ok = false;
 
@@ -1338,6 +1346,9 @@ get_best_layout(struct fd_screen *screen,
 
    if (ubwc_ok)
       return FD_LAYOUT_UBWC;
+
+   if (is_a5xx(screen) && !FD_DBG(TTILE))
+      return FD_LAYOUT_LINEAR;
 
    if (can_implicit ||
        drm_find_modifier(DRM_FORMAT_MOD_QCOM_TILED3, modifiers, count))
@@ -1714,7 +1725,7 @@ static const struct u_transfer_vtbl transfer_vtbl = {
    .get_stencil = fd_resource_get_stencil,
 };
 
-static bool
+bool
 fd_layout_resource_for_handle(struct fd_resource *rsc, struct winsys_handle *handle)
 {
    struct pipe_resource *prsc = &rsc->b.b;

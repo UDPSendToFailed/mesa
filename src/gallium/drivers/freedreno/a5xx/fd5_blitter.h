@@ -15,6 +15,7 @@
 
 bool fd5_blitter_blit(struct fd_context *ctx,
                       const struct pipe_blit_info *info);
+void fd5_clear_ubwc(struct fd_batch *batch, struct fd_resource *rsc);
 unsigned fd5_tile_mode(const struct pipe_resource *tmpl);
 
 #endif /* FD5_BLIT_H_ */

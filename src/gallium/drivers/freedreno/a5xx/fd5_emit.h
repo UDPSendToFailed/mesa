@@ -17,6 +17,7 @@
 #include "fd5_screen.h"
 #include "freedreno_batch.h"
 #include "freedreno_context.h"
+#include "freedreno_resource.h"
 #include "ir3_gallium.h"
 
 struct fd_ringbuffer;
@@ -163,12 +164,25 @@ fd5_emit_render_cntl(struct fd_context *ctx, bool blit, bool binning) assert_dt
     * Other bits seem to depend on query state, like if samples-passed
     * query is active.
     */
+   uint32_t flag_mrts = 0;
+   if (!binning) {
+      struct pipe_framebuffer_state *pfb = &ctx->framebuffer;
+      for (unsigned i = 0; i < pfb->nr_cbufs; i++) {
+         if (pfb->cbufs[i].texture &&
+             fd_resource_ubwc_enabled(fd_resource(pfb->cbufs[i].texture),
+                                      pfb->cbufs[i].level))
+            flag_mrts |= 1u << i;
+      }
+   }
+
    bool samples_passed = (ctx->occlusion_queries_active > 0);
    OUT_PKT4(ring, REG_A5XX_RB_RENDER_CNTL, 1);
    OUT_RING(ring, 0x00000000 | /* RB_RENDER_CNTL */
                      COND(binning, A5XX_RB_RENDER_CNTL_BINNING_PASS) |
                      COND(binning, A5XX_RB_RENDER_CNTL_DISABLE_COLOR_PIPE) |
                      COND(samples_passed, A5XX_RB_RENDER_CNTL_SAMPLES_PASSED) |
+                     A5XX_RB_RENDER_CNTL_FLAG_MRTS(flag_mrts) |
+                     A5XX_RB_RENDER_CNTL_FLAG_MRTS2(flag_mrts) |
                      COND(!blit, 0x8));
 
    OUT_PKT4(ring, REG_A5XX_GRAS_SC_CNTL, 1);

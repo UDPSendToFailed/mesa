@@ -400,6 +400,8 @@ void fd_resource_uncompress(struct fd_context *ctx,
 void fd_resource_dump(struct fd_resource *rsc, const char *name);
 
 bool fd_render_condition_check(struct pipe_context *pctx) assert_dt;
+bool fd_layout_resource_for_handle(struct fd_resource *rsc,
+                                   struct winsys_handle *handle);
 
 static inline bool
 fd_batch_references_resource(struct fd_batch *batch, struct fd_resource *rsc)

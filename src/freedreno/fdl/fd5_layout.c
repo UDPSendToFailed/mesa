@@ -17,7 +17,7 @@ fdl5_layout_image(struct fdl_layout *layout, const struct fdl_image_params *para
    memset(layout, 0, sizeof(*layout));
 
    assert(params->nr_samples > 0);
-   assert(!params->ubwc && !params->force_ubwc);
+   assert(!params->force_ubwc);
 
    layout->width0 = params->width0;
    layout->height0 = params->height0;
@@ -34,6 +34,15 @@ fdl5_layout_image(struct fdl_layout *layout, const struct fdl_image_params *para
    layout->tile_mode = params->tile_mode;
    layout->linear_fallback_threshold_texels = FDL_LINEAR_FALLBACK_THRESHOLD;
 
+   bool ubwc = params->ubwc && layout->tile_mode &&
+               layout->cpp == 4 && params->nr_samples == 1 &&
+               params->mip_levels == 1 && !params->is_3d &&
+               params->array_size == 1 &&
+               params->width0 >= FDL_LINEAR_FALLBACK_THRESHOLD;
+   layout->ubwc = ubwc;
+   if (ubwc)
+      layout->tile_all = true;
+
    uint32_t heightalign = layout->cpp == 1 ? 32 : 16;
    /* in layer_first layout, the level (slice) contains just one
     * layer (since in fact the layer contains the slices)
@@ -45,6 +54,31 @@ fdl5_layout_image(struct fdl_layout *layout, const struct fdl_image_params *para
       fdl_set_pitchalign(layout, fdl_cpp_shift(layout) + 7);
    else
       fdl_set_pitchalign(layout, fdl_cpp_shift(layout) + 6);
+
+   if (ubwc) {
+      struct fdl_slice *ubwc_slice = &layout->ubwc_slices[0];
+      struct fdl_slice *slice = &layout->slices[0];
+      uint32_t pitch = fdl_pitch(layout, 0);
+      uint32_t nblocksy =
+         align(util_format_get_nblocksy(params->format, params->height0),
+               heightalign);
+      uint32_t meta_stride =
+         align(DIV_ROUND_UP(params->width0, 16), RGB_TILE_WIDTH_ALIGNMENT);
+      uint32_t meta_height =
+         align(DIV_ROUND_UP(params->height0, 4), RGB_TILE_HEIGHT_ALIGNMENT);
+
+      layout->ubwc_width0 = meta_stride;
+      ubwc_slice->offset = 0;
+      ubwc_slice->size0 =
+         align(meta_stride * meta_height, UBWC_PLANE_SIZE_ALIGNMENT);
+      layout->ubwc_layer_size = ubwc_slice->size0;
+
+      slice->offset = layout->ubwc_layer_size;
+      slice->size0 = align(nblocksy * pitch, UBWC_PLANE_SIZE_ALIGNMENT);
+      layout->layer_size = layout->ubwc_layer_size + slice->size0;
+      layout->size = layout->layer_size;
+      return;
+   }
 
    for (uint32_t level = 0; level < params->mip_levels; level++) {
       uint32_t depth = u_minify(params->depth0, level);
