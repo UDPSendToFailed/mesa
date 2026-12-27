@@ -13,6 +13,7 @@
 #include "fd5_context.h"
 #include "fd5_emit.h"
 #include "fd5_format.h"
+#include "fd5_resource.h"
 
 /* Make sure none of the requested dimensions extend beyond the size of the
  * resource.  Not entirely sure why this happens, but sometimes it does, and
@@ -644,7 +645,7 @@ fd5_tile_mode(const struct pipe_resource *tmpl)
    /* basically just has to be a format we can blit, so uploads/downloads
     * via linear staging buffer works:
     */
-   if (ok_format(tmpl->format))
+   if (ok_format(tmpl->format) || fd5_ok_ubwc_format(tmpl->format))
       return TILE5_3;
 
    return TILE5_LINEAR;
