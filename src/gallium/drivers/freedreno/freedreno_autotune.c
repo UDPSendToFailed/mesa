@@ -5,6 +5,7 @@
 
 #include "freedreno_autotune.h"
 #include "freedreno_batch.h"
+#include "freedreno_resource.h"
 #include "freedreno_util.h"
 
 /**
@@ -148,6 +149,23 @@ fallback_use_bypass(struct fd_batch *batch)
    return true;
 }
 
+static bool
+all_cbufs_ubwc(const struct pipe_framebuffer_state *pfb)
+{
+   bool any = false;
+
+   for (unsigned i = 0; i < pfb->nr_cbufs; i++) {
+      if (!pfb->cbufs[i].texture)
+         continue;
+      any = true;
+      if (!fd_resource_ubwc_enabled(fd_resource(pfb->cbufs[i].texture),
+                                    pfb->cbufs[i].level))
+         return false;
+   }
+
+   return any;
+}
+
 /**
  * A magic 8-ball that tells the gmem code whether we should do bypass mode
  * for moar fps.
@@ -176,6 +194,19 @@ fd_autotune_use_bypass(struct fd_autotune *at, struct fd_batch *batch)
       if (pfb->cbufs[i].texture && pfb->cbufs[i].nr_samples)
          return fallback_use_bypass(batch);
    }
+
+   /* Avoid 0/0 NaN in total_draw_cost for clear-only batches. */
+   if (batch->num_draws == 0)
+      return true;
+
+   /* On a5xx with UBWC 1.0, sysmem outperforms GMEM for UBWC-backed color
+    * passes by avoiding binning, mem2gmem, and resolve overhead, while linear
+    * passes stay on GMEM where read-modify-write blending is substantially
+    * cheaper.
+    */
+   if (is_a5xx(batch->ctx->screen) && pfb->samples <= 1 &&
+       all_cbufs_ubwc(pfb))
+      return true;
 
    struct fd_batch_history *history = get_history(at, batch);
    if (!history)
